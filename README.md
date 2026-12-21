@@ -14,6 +14,18 @@ works, the setup steps and the day-to-day process.
 | `.github/workflows/create-aca-env.yml` | Single apply attempt (manual or called by the schedule) |
 | `.github/workflows/create-aca-env-schedule.yml` | Cron retry driver, disables itself on success |
 | `terraform-github-actions/` | Terraform code, target config (`aca.auto.tfvars`), state bootstrap script |
+| `.github/workflows/simulate-retry.yml` | **Test only**: simulated retry (4 failures, then success), no Azure |
+
+## Simulation workflow (test only)
+
+`.github/workflows/simulate-retry.yml` is a **simulation, not part of the real process**.
+It uses no Azure and no Terraform, only `echo` and exit codes: attempts 1-4 fail (`exit 1`,
+red run), attempt 5 succeeds (`exit 0`, green run). After a failure it re-dispatches itself
+with the next attempt number.
+
+Use it to check the retry behavior and pipeline statuses before touching Azure:
+Actions > "Simulate retry" > Run workflow (inputs: `attempt`, `succeed_at`).
+It only runs when started manually, and can be deleted once you no longer need it.
 
 ## License
 
