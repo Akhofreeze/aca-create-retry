@@ -1,0 +1,81 @@
+# Reusable workflow: ONE `terraform apply` attempt. Target comes from
+# terraform-github-actions/aca.auto.tfvars. Run it manually, or let
+# create-aca-env-schedule.yml call it repeatedly.
+#
+# Repo secrets:   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+# Repo variables: TF_STATE_RG, TF_STATE_STORAGE   (printed by bootstrap-state.sh)
+name: Create ACA environment
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      AZURE_CLIENT_ID:
+        required: true
+      AZURE_TENANT_ID:
+        required: true
+      AZURE_SUBSCRIPTION_ID:
+        required: true
+
+permissions:
+  id-token: write # OIDC login to Azure
+  contents: read
+
+# Never run two applies against the same state at once; queue instead of cancelling.
+concurrency:
+  group: create-aca-env
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: terraform-github-actions
+    env:
+      ARM_USE_OIDC: 'true'
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_IN_AUTOMATION: 'true'
+      TF_INPUT: 'false'
+      STATE_RG: ${{ vars.TF_STATE_RG }}
+      STATE_STORAGE: ${{ vars.TF_STATE_STORAGE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check configuration
+        run: |
+          missing=0
+          for v in ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID STATE_RG STATE_STORAGE; do
+            if [ -z "${!v}" ]; then echo "::error::Missing configuration: $v"; missing=1; fi
+          done
+          ENV_NAME=$(sed -n 's/^environment_name *= *"\(.*\)".*/\1/p' aca.auto.tfvars)
+          if [ -z "$ENV_NAME" ]; then echo "::error::environment_name not found in aca.auto.tfvars"; missing=1; fi
+          echo "ENV_NAME=$ENV_NAME" >> "$GITHUB_ENV"
+          exit $missing
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Init (remote state)
+        run: |
+          terraform init \
+            -backend-config="resource_group_name=${STATE_RG}" \
+            -backend-config="storage_account_name=${STATE_STORAGE}" \
+            -backend-config="container_name=tfstate" \
+            -backend-config="key=${ENV_NAME}.tfstate" \
+            -backend-config="use_oidc=true" \
+            -backend-config="use_azuread_auth=true"
+
+      - name: Validate
+        run: |
+          terraform fmt -check -recursive
+          terraform validate
+
+      # A capacity failure just fails the run; the next scheduled run retries.
+      # A half-created environment is tainted in state and gets recreated.
+      - name: Apply (single attempt)
+        run: terraform apply -auto-approve -lock-timeout=5m

@@ -1,0 +1,28 @@
+# Retry driver: calls create-aca-env.yml every 15 min (UTC) until it succeeds, then disables
+# ITSELF. Manual runs of create-aca-env.yml stay available.
+# Start a new cycle: edit aca.auto.tfvars, then `gh workflow enable create-aca-env-schedule.yml`.
+name: Create ACA environment (schedule)
+
+on:
+  schedule:
+    # Scheduled workflows only run from the default branch.
+    - cron: '*/15 0-5 * * *'
+
+permissions:
+  id-token: write
+  contents: read
+  actions: write # needed by the stop job
+
+jobs:
+  create:
+    uses: ./.github/workflows/create-aca-env.yml
+    secrets: inherit
+
+  stop:
+    needs: create
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disable this schedule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow disable create-aca-env-schedule.yml --repo "${{ github.repository }}"

@@ -1,7 +1,3 @@
-# Local run logs produced by Create-AcaEnvironment.ps1
-logs/
-*.log
-
 # OS / editor cruft
 .DS_Store
 Thumbs.db
